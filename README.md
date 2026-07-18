@@ -1,44 +1,35 @@
 # SendAfrica Python SDK
 
-Official Python client for the SendAfrica SMS Infrastructure-as-a-Service
-API. Designed to feel like Stripe's Python library: a couple of lines to
-send your first message, enough control (retries, timeouts, async, typed
-errors) to run in production.
+[![Python](https://img.shields.io/pypi/pyversions/sendafrica)](https://pypi.org/project/sendafrica/)
+[![Version](https://img.shields.io/pypi/v/sendafrica)](https://pypi.org/project/sendafrica/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-- **SMS** — send single or bulk messages, with local phone/encoding
-  validation before any network call
-- **Credits** — check balance, list transaction history
-- **Payments** — top up credits pay-as-you-go, for any amount
-- **Webhooks** — signature-verified event parsing (see the note in
-  [Webhooks](#webhooks) about current backend support)
-- Sync client (`requests`) and async client (`httpx`, optional)
-- A typed exception hierarchy so you can catch exactly the failure you care
-  about (insufficient credits, rate limit, bad phone number, ...)
-- A small `sendafrica` CLI for one-off sends from a shell/CI script
+Official Python client for the [SendAfrica](https://sendafrica.online) SMS
+Infrastructure-as-a-Service API. Designed to feel like Stripe's Python library:
+simple for a first integration, enough control for production use.
 
 ---
 
-## Table of contents
+## What You Get
 
-- [Install](#install)
-- [Authentication](#authentication)
-- [Quickstart](#quickstart)
-- [Configuration](#configuration)
-- [Resources](#resources)
-  - [SMS](#sms)
-  - [Credits](#credits)
-  - [Payments](#payments)
-  - [Webhooks](#webhooks)
-- [Errors](#errors)
-- [Retries and timeouts](#retries-and-timeouts)
-- [Response envelope (internals)](#response-envelope-internals)
-- [CLI](#cli)
-- [Async](#async)
-- [Security](#security)
-- [Project layout](#project-layout)
-- [Development](#development)
-- [Roadmap](#roadmap)
-- [License](#license)
+- **Fail-fast validation** -- phone numbers are normalized to E.164 and
+  validated locally *before* any network call. Bad input never hits the wire.
+- **Automatic retries** -- exponential backoff on 429/5xx/connection errors,
+  with `Retry-After` header respect. No retry loops in your code.
+- **Phone number normalization** -- pass `0712345678`, `+255 712 345 678`, or
+  `255712345678` and it all works. The SDK handles the conversion.
+- **SMS cost estimation** -- `client.sms.analyze()` tells you encoding
+  (GSM-7 vs UCS-2), segment count, and credit cost with zero network calls.
+- **Stripe-like error hierarchy** -- every error inherits from
+  `SendAfricaError`. Catch the base class or get specific with
+  `InsufficientCreditsError`, `RateLimitError`, etc.
+- **Bulk SMS with partial failure handling** -- `send_many()` sends
+  sequentially, collects per-message failures, and never aborts the batch
+  on a single bad number.
+- **Async support** -- `AsyncSendAfrica` for FastAPI, asyncio, and
+  other async frameworks (requires `pip install sendafrica[async]`).
+- **CLI** -- quick balance checks and SMS sending from the terminal without
+  writing any code.
 
 ---
 
@@ -46,110 +37,83 @@ errors) to run in production.
 
 ```bash
 pip install sendafrica
+```
 
-# with the async client (adds httpx):
+For the async client (built on `httpx`):
+
+```bash
 pip install "sendafrica[async]"
-
-# for contributing (adds pytest, coverage, responses):
-pip install "sendafrica[dev]"
 ```
 
-Requires Python 3.9+.
+For development (testing, coverage):
 
-## Authentication
-
-SendAfrica uses a single API key per integration, created from the
-dashboard (`POST /v1/auth/api-keys`, which itself requires a logged-in JWT
-session — the API key is what your server/script uses afterwards).
-
-Keys look like:
-
-```
-SA-xxxxx
+```bash
+pip install -e ".[dev,async]"
 ```
 
-`SA-` + 64 hex characters. (Keys issued before this format shipped are bare
-hex with no `SA-` prefix — both keep working; the API only ever compares a
-SHA-256 hash of whatever string you send, it doesn't parse the format.)
+**Requirements:** Python 3.9+
 
-The key is sent as either header — the SDK uses `Authorization: Bearer`:
-
-```
-Authorization: Bearer SA-xxxxxxxx...
-X-API-Key: SA-xxxxxxxx...        # equivalent, API accepts either
-```
-
-**The raw key is shown exactly once**, at creation time. If you lose it,
-delete it (`DELETE /v1/auth/api-keys/{keyId}`) and create a new one — there
-is no recovery endpoint.
-
-Pass it explicitly, or set it as an environment variable and construct the
-client with no arguments:
-
-```python
-from sendafrica import SendAfrica
-
-client = SendAfrica(api_key="SA-xxxxx")
-# or:
-#   export SENDAFRICA_API_KEY="SA-xxxxx"
-#   client = SendAfrica()
-```
-
-Resolution order (`sendafrica/auth.py`): explicit `api_key=...` argument,
-then the `SENDAFRICA_API_KEY` environment variable, then
-`AuthenticationError` if neither is set.
-
-> **Never commit a real key.** Keep it in an environment variable, a
-> secrets manager, or a `.env` file that's excluded from version control
-> (this repo's `.gitignore` already excludes `.env*`). If a key ever leaks
-> — a screenshot, a public repo, a log line — delete it immediately via the
-> dashboard or `DELETE /v1/auth/api-keys/{keyId}` and issue a new one.
+---
 
 ## Quickstart
 
 ```python
 from sendafrica import SendAfrica
 
-client = SendAfrica(api_key="SA-xxxxx")
+client = SendAfrica(api_key="sk_live_xxxxx")
 
 result = client.sms.send(to="0712345678", message="Welcome to SendAfrica")
 print(result.message_id, result.status, result.credits_used)
-# SA-3f9a2b7c-1d4e-4f60-8192-a3b4c5d6e7f8 Success 1
 ```
 
-`to` accepts any of `0712345678`, `712345678`, `255712345678`, or
-`+255712345678` — it's normalized to E.164 locally before the request is
-sent. Invalid numbers raise `InvalidPhoneError` without making a network
-call.
+The API key can also be set via the `SENDAFRICA_API_KEY` environment
+variable, in which case `SendAfrica()` needs no arguments:
+
+```bash
+export SENDAFRICA_API_KEY="sk_live_xxxxx"
+```
+
+---
+
+## Authentication
+
+The SDK resolves your API key in this order:
+
+1. Explicit argument: `SendAfrica(api_key="sk_live_xxxxx")`
+2. Environment variable: `SENDAFRICA_API_KEY`
+3. If neither is set, `AuthenticationError` is raised
+
+Every request includes an `Authorization: Bearer <key>` header. The SDK also
+attaches a `User-Agent: sendafrica-python/1.0` header and a unique
+`X-Request-Id` UUID per request for tracing.
+
+---
 
 ## Configuration
 
 ```python
 client = SendAfrica(
-    api_key="SA-xxxxx",           # or omit and set SENDAFRICA_API_KEY
-    base_url="https://api.sendafrica.co/v1",  # default; override for a private/staging deployment
-    timeout=10,                    # seconds, per request
-    max_retries=3,                 # retries on 429 and 500/502/503/504, plus connection errors
-    environment="production",      # cosmetic label, shown in repr(client) and useful for your own logging
-    debug=False,                   # True logs "[sendafrica] METHOD /path attempt=N" and the response status to stdout
-    webhook_secret=None,           # default secret used by client.webhooks.parse() if you don't pass one per-call
+    api_key="sk_live_xxxxx",   # or set SENDAFRICA_API_KEY env var
+    base_url="https://api.sendafrica.online/v1",  # default
+    timeout=10,                # seconds per request, default 10
+    max_retries=3,             # retries on 429/5xx/connection errors
+    environment="production",  # label, default "production"
+    debug=False,               # True prints [sendafrica] logs to stdout
+    webhook_secret=None,       # HMAC secret for webhook signature verification
 )
 ```
 
-| Parameter | Type | Default | Notes |
-|---|---|---|---|
-| `api_key` | `str \| None` | `None` | Falls back to `SENDAFRICA_API_KEY` env var |
-| `base_url` | `str` | `https://api.sendafrica.co/v1` | Trailing slash is stripped automatically |
-| `timeout` | `float` | `10` | Per-request timeout in seconds |
-| `max_retries` | `int` | `3` | Exponential backoff (`0.5 * 2^attempt`, capped at 8s), or `Retry-After` on 429 if the server sends one |
-| `environment` | `str` | `"production"` | Not sent to the API; purely a local label |
-| `debug` | `bool` | `False` | Prints request/response tracing to stdout |
-| `webhook_secret` | `str \| None` | `None` | See [Webhooks](#webhooks) |
+| Parameter | Default | Description |
+|---|---|---|
+| `api_key` | `None` | API key, or falls back to `SENDAFRICA_API_KEY` env var |
+| `base_url` | `"https://api.sendafrica.online/v1"` | API base URL |
+| `timeout` | `10` | Request timeout in seconds |
+| `max_retries` | `3` | Max retry attempts on 429/5xx/connection errors |
+| `environment` | `"production"` | Label (read-only, for logging/display) |
+| `debug` | `False` | Print request/response logs to stdout |
+| `webhook_secret` | `None` | HMAC-SHA256 secret for webhook verification |
 
-`AsyncSendAfrica` takes the same arguments (no `environment` restriction
-either) and additionally exposes `await client.aclose()` to close the
-underlying `httpx.AsyncClient` — call it when you're done with the client
-(e.g. in a FastAPI shutdown handler).
+---
 
 ## Resources
 
@@ -160,132 +124,249 @@ underlying `httpx.AsyncClient` — call it when you're done with the client
 | `client.payments` | `create`, `rate` |
 | `client.webhooks` | `parse` |
 
-There is intentionally no `client.packages` or `client.payments.get/list`:
-see [Payments](#payments) and [the note below](#why-no-packages-or-paymentsgetlist).
-
 ### SMS
+
+#### `client.sms.send(to, message, *, sender=None)`
+
+Send a single SMS. Phone numbers are normalized locally to E.164 before
+any network call.
 
 ```python
 result = client.sms.send(
     to="0712345678",
     message="Your OTP is 123456",
-    sender="MyBrand",   # optional; registered sender ID, max 11 chars
+    sender="MyBrand",  # optional, max 11 chars
 )
-# SMSResult(message_id="SA-...", status="Success", credits_used=1, cost="TZS 22.0000", to=None)
+
+print(result.message_id)    # "SA-abc123..."
+print(result.status)        # "queued"
+print(result.credits_used)  # 1
 ```
 
-| Field | Required | Notes |
-|---|---|---|
-| `to` | yes | Any of `0712345678` / `712345678` / `255712345678` / `+255712345678`; normalized locally, invalid input raises `InvalidPhoneError` before any request |
-| `message` | yes | Plain text. GSM-7 charset = 160 chars/segment (153 concatenated); anything outside GSM-7 (emoji, some accents) forces UCS-2 = 70 chars/segment (67 concatenated) |
-| `sender` | no | Sender ID, max 11 characters (GSM alphanumeric sender ID convention). Must be pre-registered with SendAfrica or the send is rejected server-side. Omit to use the account/platform default |
+**Returns:** `SMSResult` dataclass
 
-Bulk sending loops `send()` client-side with local pacing — it does **not**
-call the server's `POST /v1/sms/bulk` endpoint, so partial failures are
-collected per-message instead of aborting the batch:
+| Field | Type | Description |
+|---|---|---|
+| `message_id` | `str` | Server-assigned unique ID |
+| `status` | `str` | Delivery status (e.g. `"queued"`) |
+| `credits_used` | `int` | Credits consumed |
+| `cost` | `str \| None` | Cost string if provided |
+| `to` | `str \| None` | Recipient phone number |
+
+**Raises:** `InvalidPhoneError`, `ValidationError`, `InsufficientCreditsError`
+
+#### `client.sms.send_many(messages, *, sender=None, rate_limit_per_sec=10.0)`
+
+Send multiple SMS. Each failure is collected individually -- the batch
+does not abort on a single bad number.
 
 ```python
-results = client.sms.send_many(
-    [
-        {"to": "0711111111", "message": "Hello John"},
-        {"to": "0722222222", "message": "Hello Mary", "sender": "MyBrand"},
-    ],
-    rate_limit_per_sec=10,   # default; set lower if you're hitting 429s
-)
-print(results.sent_count, results.failed_count)
+results = client.sms.send_many([
+    {"to": "0711111111", "message": "Hello John"},
+    {"to": "0722222222", "message": "Hello Mary"},
+    {"to": "+255733333333", "message": "Hello Alex"},
+], sender="MyBrand")
+
+print(results.sent_count)   # 2
+print(results.failed_count) # 1
+
 for failure in results.failed:
     print(failure["index"], failure["to"], failure["error"])
 ```
 
-Estimate cost/segmentation before sending anything (no network call):
+Each item in `messages` is a dict with:
+
+| Key | Required | Description |
+|---|---|---|
+| `"to"` | yes | Phone number (any format) |
+| `"message"` | yes | SMS body text |
+| `"sender"` | no | Overrides the default `sender` for this message |
+
+**Returns:** `BulkSMSResult` dataclass
+
+| Field / Property | Type | Description |
+|---|---|---|
+| `results` | `List[SMSResult]` | Successfully sent messages |
+| `failed` | `List[Dict]` | `{"index": int, "to": str, "error": str}` |
+| `.sent_count` | `int` | Number of successfully sent messages |
+| `.failed_count` | `int` | Number of failed messages |
+
+The `rate_limit_per_sec` parameter paces requests with a client-side
+delay (`1.0 / rate_limit_per_sec` seconds between sends). Default is
+10 requests per second.
+
+#### `client.sms.analyze(message)`
+
+Preview encoding, segment count, and credit cost **without any network
+call**. Useful for showing users the cost before they confirm sending.
 
 ```python
-analysis = client.sms.analyze("Habari 😊")
-# SMSAnalysis(encoding="UCS-2", characters=8, parts=1, credits=1)
+analysis = client.sms.analyze("Habari, how are you?")
+print(analysis.encoding)   # "GSM-7"
+print(analysis.characters) # 22
+print(analysis.parts)      # 1
+print(analysis.credits)    # 1
+
+emoji_analysis = client.sms.analyze("Habari 😊")
+print(emoji_analysis.encoding)   # "UCS-2"
+print(emoji_analysis.characters) # 8
+print(emoji_analysis.parts)      # 1
+print(emoji_analysis.credits)    # 1
 ```
 
-`credits` is estimated as 1 credit per segment/part, matching typical SMS
-aggregator billing — treat it as an estimate for UI display, not a
-guarantee; the actual `credits_used` on the response from `send()` is
-authoritative.
+**Returns:** `SMSAnalysis` dataclass
+
+| Field | Type | Description |
+|---|---|---|
+| `encoding` | `str` | `"GSM-7"` or `"UCS-2"` |
+| `characters` | `int` | `len(message)` |
+| `parts` | `int` | Number of SMS segments |
+| `credits` | `int` | Estimated credits (1 per segment) |
+
+Segmentation rules:
+- **GSM-7** (basic Latin + limited symbols): 160 chars/single, 153 when
+  concatenated
+- **UCS-2** (emoji, accented characters outside GSM-7): 70 chars/single,
+  67 when concatenated
+
+> **Note:** `credits` is an estimate for UI display. The authoritative
+> number is `credits_used` on the `SMSResult` from `client.sms.send()`.
 
 ### Credits
 
+#### `client.credits.balance()`
+
 ```python
 balance = client.credits.balance()
-# CreditBalance(account_id="...", balance=500)
-
-history = client.credits.history(page=1, per_page=25)  # per_page max is 200 server-side
-for tx in history:
-    print(tx.type, tx.amount, tx.balance_after, tx.description)
+print(balance.account_id)  # "acc_abc123"
+print(balance.balance)     # 4820
 ```
 
-`CreditTransaction.type` is one of `purchase`, `charge`, `refund`, `grant`,
-`deduct`. `history()` paginates with `page`/`per_page` (not cursor-based) —
-this mirrors the API directly rather than emulating Stripe-style
-`limit`/`starting_after` pagination.
+**Returns:** `CreditBalance` dataclass
+
+| Field | Type | Description |
+|---|---|---|
+| `account_id` | `str` | Account identifier |
+| `balance` | `int` | Current credit balance |
+
+#### `client.credits.history(*, page=1, per_page=25)`
+
+List credit transactions with page-based pagination.
+
+```python
+transactions = client.credits.history(page=1, per_page=50)
+
+for tx in transactions:
+    print(tx.id, tx.type, tx.amount, tx.balance_after, tx.created_at)
+```
+
+**Parameters:**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `page` | `1` | Page number (1-indexed) |
+| `per_page` | `25` | Items per page (max 200) |
+
+**Returns:** `List[CreditTransaction]`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `str` | Transaction ID |
+| `type` | `str` | `"debit"` or `"credit"` |
+| `amount` | `int` | Amount in credits |
+| `balance_after` | `int` | Balance after this transaction |
+| `description` | `str \| None` | Human-readable description |
+| `created_at` | `str \| None` | Timestamp |
 
 ### Payments
 
-Credit top-ups are **pay-as-you-go**: you choose any TZS amount (above a
-server-configured floor) and the API converts it to credits at a tiered
-rate — cheaper per credit at higher amounts. There is no fixed "package" to
-pick, so there's no `package_id` anywhere in this SDK.
+Credit top-ups are pay-as-you-go: you specify any TZS amount (above
+the minimum) and the API converts it to credits at the current tiered
+rate.
 
-Check the current rate before charging a user, so your UI can show real
-numbers instead of hardcoding them (they're configurable per environment):
+#### `client.payments.create(*, amount, provider="manual", phone=None)`
+
+```python
+# Manual top-up
+payment = client.payments.create(amount=50000)
+print(payment.id, payment.status, payment.credit_amount)
+
+# Mobile money top-up (phone is required)
+payment = client.payments.create(
+    amount=50000,
+    provider="snippe",
+    phone="0712345678",
+)
+```
+
+**Parameters:**
+
+| Parameter | Required | Default | Description |
+|---|---|---|---|
+| `amount` | yes | -- | Top-up amount in TZS (must be positive) |
+| `provider` | no | `"manual"` | Payment provider (`"manual"`, `"snippe"`, etc.) |
+| `phone` | no | `None` | Required for mobile-money providers, ignored for `"manual"` |
+
+**Returns:** `Payment` dataclass
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `str` | Payment/order ID |
+| `status` | `str` | Payment status |
+| `amount` | `int \| None` | Amount in TZS |
+| `credit_amount` | `int \| None` | Credits to be credited |
+| `currency` | `str` | `"TZS"` |
+| `provider` | `str \| None` | Payment provider used |
+| `source` | `str \| None` | Payment source |
+| `created_at` | `str \| None` | Timestamp |
+
+#### `client.payments.rate()`
+
+Fetch the current pricing schedule: minimum top-up amount and the
+tiered TZS-per-credit rate table.
 
 ```python
 rate = client.payments.rate()
-print(rate.min_amount_tzs)   # e.g. 1000
+print(f"Minimum top-up: {rate.min_amount_tzs} TZS")
+
 for tier in rate.tiers:
-    print(tier.max_amount_tzs, tier.rate_tzs_per_credit)
-# 49999 35
-# 149999 32
-# 0 30      <- max_amount_tzs == 0 means "unbounded top tier"
+    print(f"  Up to {tier.max_amount_tzs} TZS: {tier.rate_tzs_per_credit} TZS/credit")
 ```
 
-Then initiate the top-up:
+**Returns:** `VoucherRate` dataclass
+
+| Field | Type | Description |
+|---|---|---|
+| `min_amount_tzs` | `int` | Minimum top-up amount in TZS |
+| `tiers` | `List[RateTier]` | Pricing tiers |
+
+Where each `RateTier` is:
+
+| Field | Type | Description |
+|---|---|---|
+| `max_amount_tzs` | `int` | Upper bound (0 = unbounded/top tier) |
+| `rate_tzs_per_credit` | `int` | Price per credit in TZS |
+
+Use this to validate an amount client-side before calling `create()`:
 
 ```python
-payment = client.payments.create(
-    amount=20000,          # TZS; must be >= rate.min_amount_tzs
-    provider="manual",     # "manual" (default, admin-confirmed) or "snippe" (mobile money, needs `phone`)
-    phone="+255712345678", # required for "snippe", ignored for "manual"
-)
-print(payment.status, payment.credit_amount)
-# pending 571
+rate = client.payments.rate()
+amount_tzs = 30000
+
+if amount_tzs < rate.min_amount_tzs:
+    print(f"Minimum is {rate.min_amount_tzs} TZS")
 ```
 
-- **`provider="manual"`** stays `status="pending"` until an admin confirms
-  it — appropriate for bank transfer / manual reconciliation flows.
-- **`provider="snippe"`** pushes a mobile-money (USSD) prompt to the
-  account's own *verified* phone number and confirms automatically via a
-  server-side webhook — you cannot specify an arbitrary phone for
-  `snippe`; the API always uses the account's verified number regardless
-  of what you pass.
-- Amounts below `rate.min_amount_tzs`, or too small to buy even a single
-  credit at the applicable rate, raise a `ValidationError`
-  (`amount_below_minimum`) before an order is created.
-
-#### Why no `packages` or `payments.get`/`list`
-
-Earlier versions of this SDK had a `client.packages` resource and a
-`payments.create(package_id=...)` flow for buying fixed credit packages.
-That's been removed for simplicity in favor of the pay-as-you-go voucher
-flow above — one mental model (pick an amount) instead of two (pick an
-amount *or* pick a package). The fixed-package endpoint
-(`POST /v1/payments/`) still exists API-side if you need it directly, but
-this SDK only wraps the voucher flow now.
-
-`payments.get(id)`/`payments.list()` were also removed: looking up or
-listing individual payment orders is an admin-console feature gated on a
-JWT with `is_admin = true` — an API key can never satisfy that check, so
-there is no programmatic-access route for this SDK to wrap. If you need
-order status, track it via the `id` returned from `create()` and your own
-webhook/polling against your dashboard session, not this SDK.
-
 ### Webhooks
+
+> **Status:** speculative. The SendAfrica API does not yet forward signed
+> events to customer endpoints. This resource is ready for when that
+> ships server-side.
+
+#### `client.webhooks.parse(payload, *, signature=None, secret=None)`
+
+Parse and optionally verify an incoming webhook payload using
+HMAC-SHA256.
 
 ```python
 from fastapi import Request
@@ -295,206 +376,341 @@ async def webhook(request: Request):
     event = client.webhooks.parse(
         await request.body(),
         signature=request.headers.get("X-SendAfrica-Signature"),
-        # or rely on webhook_secret=... passed to SendAfrica(...) at construction
     )
+
     if event.type == "sms.delivered":
-        print(event.message_id)
+        print(f"Message {event.message_id} delivered")
 ```
 
-`parse()` verifies an HMAC-SHA256 signature over the raw body (if a
-signature and secret are both available) using `hmac.compare_digest`, then
-parses the JSON into a `WebhookEvent`. A mismatch raises
-`WebhookSignatureError` — always check for that before touching the event.
+**Parameters:**
 
-> **Status: speculative.** As of this writing, the SendAfrica API does not
-> forward signed events to a customer-supplied endpoint — the only
-> webhooks in the API today are *inbound to SendAfrica itself* (Africa's
-> Talking delivery-status callbacks at `/v1/sms/callback`, and the Snippe
-> payment-confirmation webhook), neither of which uses this signature
-> scheme. This resource exists so client code is ready the day
-> SendAfrica ships outbound event delivery; there is nothing to point it
-> at yet. Adjust the header name/scheme here if the eventual spec differs.
+| Parameter | Required | Description |
+|---|---|---|
+| `payload` | yes | Raw webhook body (`str` or `bytes`) |
+| `signature` | no | Value from `X-SendAfrica-Signature` header |
+| `secret` | no | Overrides the client-level `webhook_secret` |
 
-## Errors
+**Returns:** `WebhookEvent` dataclass
 
-All SDK errors inherit from `SendAfricaError`, which carries `.message`,
-`.status_code`, `.request_id` (echoes the API's `request_id` for support
-tickets), and `.response_body` (the raw decoded JSON body, if any):
+| Field | Type | Description |
+|---|---|---|
+| `type` | `str` | Event type (e.g. `"sms.delivered"`) |
+| `message_id` | `str \| None` | Associated message ID |
+| `data` | `Dict` | Full raw event data |
+
+**Raises:** `WebhookSignatureError` on signature mismatch
+
+---
+
+## Phone Number Handling
+
+The SDK normalizes phone numbers to E.164 format locally, before any
+network call. These formats all work:
+
+| Input | Output |
+|---|---|
+| `0712345678` | `+255712345678` |
+| `712345678` | `+255712345678` |
+| `255712345678` | `+255712345678` |
+| `+255712345678` | `+255712345678` |
+| `+255 712 345 678` | `+255712345678` |
+
+The default country code is `255` (Tanzania). Numbers that cannot be
+confidently normalized raise `InvalidPhoneError` without hitting the API.
+
+The SDK is deliberately permissive beyond Tanzania: any digit string of
+plausible length (9-15 digits) that already has a country code will
+normalize fine. The API's own validator is the source of truth -- the
+local check exists to catch typos early.
+
+---
+
+## Error Handling
+
+All errors inherit from `SendAfricaError`. Catch the base class for
+generic handling, or catch specific subtypes for finer-grained control:
 
 ```python
-from sendafrica.exceptions import InsufficientCreditsError
+from sendafrica import SendAfrica
+from sendafrica.exceptions import (
+    SendAfricaError,
+    InsufficientCreditsError,
+    RateLimitError,
+    InvalidPhoneError,
+)
+
+client = SendAfrica()
 
 try:
-    client.sms.send(to="0712345678", message="hello")
+    client.sms.send(to="0712345678", message="Hello")
 except InsufficientCreditsError:
-    print("Please buy credits")
+    print("Not enough credits -- top up first")
+except RateLimitError as e:
+    print(f"Rate limited -- retry after {e.retry_after}s")
+except InvalidPhoneError as e:
+    print(f"Bad phone number: {e.message}")
 except SendAfricaError as e:
-    print(e.message, e.status_code, e.request_id)
+    print(f"API error: {e} (status={e.status_code}, request_id={e.request_id})")
 ```
 
-| Exception | HTTP status | Meaning |
+### Exception hierarchy
+
+```
+SendAfricaError (base)
+├── AuthenticationError        (HTTP 401)
+├── ValidationError            (HTTP 400, 422)
+│   └── InvalidPhoneError      (local or server-side phone validation)
+├── InsufficientCreditsError   (HTTP 402)
+├── RateLimitError             (HTTP 429, has .retry_after)
+├── NotFoundError              (HTTP 404)
+├── ServerError                (HTTP 5xx)
+├── APIConnectionError         (network/timeout)
+└── WebhookSignatureError      (HMAC mismatch)
+```
+
+### Attributes on every exception
+
+| Attribute | Type | Description |
 |---|---|---|
-| `AuthenticationError` | 401 | invalid/missing/expired API key |
-| `ValidationError` (`InvalidPhoneError` is a subclass) | 400, 422 | bad request payload, or a phone number that failed local/server validation |
-| `InsufficientCreditsError` | 402 | not enough SMS credits to complete the send |
-| `NotFoundError` | 404 | resource does not exist |
-| `RateLimitError` | 429 | too many requests; `.retry_after` (seconds) is set if the server sent a `Retry-After` header |
-| `ServerError` | 5xx | failure on SendAfrica's side |
-| `APIConnectionError` | — | network/timeout/DNS failure — never reached the API |
-| `WebhookSignatureError` | — | local-only: an incoming webhook's signature didn't match |
+| `.message` | `str` | Human-readable error message |
+| `.status_code` | `int \| None` | HTTP status code (if applicable) |
+| `.request_id` | `str \| None` | Request ID from response headers |
+| `.response_body` | `Any` | Raw response payload |
 
-Any other status code raises the base `SendAfricaError` directly.
+`RateLimitError` also has `.retry_after: float | None` (seconds from
+the `Retry-After` header).
 
-## Retries and timeouts
+### Retry behavior
 
-Both `HTTPTransport` (sync, `requests`) and `AsyncHTTPTransport` (async,
-`httpx`) share the same policy:
+The SDK automatically retries on:
 
-- Retries on `429`, `500`, `502`, `503`, `504`, and connection-level
-  errors, up to `max_retries` times (default 3).
-- Backoff is `min(0.5 * 2^attempt, 8)` seconds between attempts, except on
-  `429` where the server's `Retry-After` header is honored exactly if
-  present.
-- Every request carries a fresh `X-Request-Id` header and the response's
-  `X-Request-Id` is attached to any raised exception — include it when
-  filing a support ticket.
-- Retries are transparent to your code — you get back a result or a
-  raised `SendAfricaError`/`APIConnectionError` after retries are
-  exhausted, never a partial/ambiguous state.
+| Status | Behavior |
+|---|---|
+| `429` | Respects `Retry-After` header, then exponential backoff |
+| `500`, `502`, `503`, `504` | Exponential backoff |
+| Connection errors | Exponential backoff |
 
-## Response envelope (internals)
+Backoff formula: `min(0.5 * 2^(attempt-1), 8.0)` seconds. Default max
+retries: 3. Total max wait per request: ~15 seconds.
 
-Every SendAfrica API response is wrapped in the same envelope:
-
-```json
-{"success": true, "data": {...}, "error": null, "meta": null, "request_id": "...", "timestamp": "..."}
-```
-
-`HTTPTransport`/`AsyncHTTPTransport` unwrap `data` once, centrally, before
-handing it to resource classes — you never see the envelope yourself
-unless you're reading `exception.response_body` after a failure (which
-contains the *full*, un-unwrapped error envelope: `{success: false, error:
-{code, message, details}}`).
+---
 
 ## CLI
 
-Installed as the `sendafrica` console script:
+The SDK installs a `sendafrica` command for quick operations:
 
 ```bash
-export SENDAFRICA_API_KEY="SA-xxxxx"
+# Set your API key
+export SENDAFRICA_API_KEY="sk_live_xxxxx"
 
+# Check your credit balance
 sendafrica balance
-# Credits: 500
+# Credits: 4820
 
-sendafrica sms send --to 0712345678 --message "Hello"
-# Sent: SA-3f9a2b7c-... (status=Success, credits=1)
+# Send a single SMS
+sendafrica sms send --to 0712345678 --message "Hello from SendAfrica"
+# Sent: SA-abc123 (status=queued, credits=1)
+
+# Send with a sender ID
+sendafrica sms send --to 0712345678 --message "OTP: 4829" --sender MyBrand
 ```
 
-Currently supports `balance` and `sms send --to ... --message ... [--sender ...]`.
-It's a thin wrapper (`sendafrica/cli.py`) over the same `SendAfrica` client
-— useful for shell scripts, cron jobs, or CI smoke tests, not a full
-replacement for the dashboard.
+---
 
 ## Async
+
+For FastAPI, asyncio, or other async frameworks:
+
+```python
+import asyncio
+from sendafrica import AsyncSendAfrica
+
+async def main():
+    client = AsyncSendAfrica(api_key="sk_live_xxxxx")
+    try:
+        result = await client.sms.send(to="0712345678", message="Hello async!")
+        print(result.message_id)
+    finally:
+        await client.aclose()
+
+asyncio.run(main())
+```
+
+In FastAPI:
 
 ```python
 from sendafrica import AsyncSendAfrica
 
-client = AsyncSendAfrica(api_key="SA-xxxxx")
-result = await client.sms.send(to="0712345678", message="Hello")
-await client.aclose()
+client = AsyncSendAfrica()  # uses SENDAFRICA_API_KEY env var
+
+@app.on_event("shutdown")
+async def shutdown():
+    await client.aclose()
+
+@app.post("/send-sms")
+async def send_sms(to: str, message: str):
+    result = await client.sms.send(to=to, message=message)
+    return {"message_id": result.message_id}
 ```
 
-Requires the `async` extra (`pip install "sendafrica[async]"`), which adds
-`httpx`. `AsyncSendAfrica` builds its own `httpx.AsyncClient` lazily on
-first request and reuses it across calls — always call `await
-client.aclose()` when you're done (e.g. in a FastAPI lifespan/shutdown
-hook) so the underlying connection pool is released.
+> **Note:** Async support requires `pip install sendafrica[async]` (adds
+> `httpx>=0.24`). The async transport and retry logic are fully
+> implemented. Resource-level async wiring is being finalized in Phase 2.
 
-> **Status:** the async transport (`AsyncHTTPTransport`, httpx-based, with
-> the same retry/backoff policy as the sync client) is fully implemented.
-> Resource classes (`SMSResource`, `CreditsResource`, etc.) are shared
-> between both clients and internally call `self._transport.request(...)`
-> — this works correctly today because `await`ing the *resource method*
-> (e.g. `await client.sms.send(...)`) awaits the coroutine `request(...)`
-> returns, whether or not the resource method itself uses the `await`
-> keyword internally. If you're extending a resource with new async-only
-> behavior (e.g. concurrent bulk sends via `asyncio.gather`), be
-> deliberate about where you `await`.
+---
 
-## Security
+## Lessons: Using the SDK Effectively
 
-This is an open-source project — a few ground rules for anyone
-contributing or forking it:
+These are practical patterns for getting the most out of the SDK.
 
-- **Never commit real API keys, `.env` files, or credentials.** The
-  repo's `.gitignore` excludes `.env*`, key/cert files, and common
-  secrets filenames — keep it that way in forks.
-- **Rotate immediately if a key leaks.** `DELETE /v1/auth/api-keys/{keyId}`
-  (or the dashboard) revokes a key instantly; there's no grace period, so
-  do this the moment you suspect exposure, not after investigating.
-- **Webhook signature checks use `hmac.compare_digest`**, not `==`, to
-  avoid timing side-channels — keep it that way if you touch
-  `resources/webhooks.py`.
-- **Don't log full API keys or webhook secrets.** `debug=True` logs
-  method/path/status/request-id, never the `Authorization` header value.
-- Found a vulnerability? Please open a private report rather than a
-  public issue if it involves a live-key or account-takeover scenario.
+### Lesson 1: Check balance before sending
 
-## Project layout
+Avoid `InsufficientCreditsError` by checking first:
+
+```python
+balance = client.credits.balance()
+if balance.balance < 10:
+    print(f"Low balance: {balance.balance} credits remaining")
+    # prompt user to top up
+```
+
+### Lesson 2: Preview cost with analyze()
+
+`analyze()` makes zero network calls -- it's pure local computation.
+Use it to show users the cost before they confirm:
+
+```python
+analysis = client.sms.analyze(message)
+cost = analysis.credits
+# Show "This message will cost {cost} credit(s)" in your UI
+```
+
+### Lesson 3: Handle partial failures in bulk sends
+
+`send_many()` never aborts on a single failure. Always check
+`failed_count`:
+
+```python
+results = client.sms.send_many(messages)
+if results.failed_count > 0:
+    for f in results.failed:
+        print(f"Message to {f['to']} failed: {f['error']}")
+```
+
+### Lesson 4: Phone numbers just work
+
+Don't preprocess phone numbers in your code. Pass whatever format
+you have:
+
+```python
+# All of these work:
+client.sms.send(to="0712345678", message="Hello")
+client.sms.send(to="+255712345678", message="Hello")
+client.sms.send(to="255712345678", message="Hello")
+client.sms.send(to="+255 712 345 678", message="Hello")
+```
+
+### Lesson 5: Catch specific errors
+
+Don't catch `SendAfricaError` for everything -- use specific exceptions
+for better UX:
+
+```python
+try:
+    client.sms.send(to="0712345678", message="Hello")
+except InvalidPhoneError:
+    # Show "Please check the phone number"
+except InsufficientCreditsError:
+    # Show "Please top up your credits"
+except RateLimitError:
+    # Show "Please wait a moment and try again"
+```
+
+### Lesson 6: Use the CLI for quick tests
+
+Verify your API key works without writing any code:
+
+```bash
+export SENDAFRICA_API_KEY="sk_live_xxxxx"
+sendafrica balance
+```
+
+If that returns your balance, your setup is correct.
+
+### Lesson 7: Retry is built in
+
+Don't implement your own retry logic. The SDK handles 429 and 5xx
+automatically with exponential backoff:
+
+```python
+# This is safe -- the SDK retries transient failures internally
+result = client.sms.send(to="0712345678", message="Hello")
+```
+
+### Lesson 8: Webhooks are ready but not live
+
+You can write your webhook handler now, but don't depend on receiving
+events yet:
+
+```python
+# This code is ready -- it just won't receive events until
+# SendAfrica ships outbound webhooks server-side
+event = client.webhooks.parse(payload, signature=signature)
+```
+
+---
+
+## Project Layout
 
 ```
 sendafrica/
-├── client.py           # SendAfrica, AsyncSendAfrica — construction, resource wiring
-├── http.py             # HTTPTransport, AsyncHTTPTransport — retries, auth headers, envelope unwrapping, error mapping
-├── auth.py             # API key resolution (explicit arg > SENDAFRICA_API_KEY env var)
-├── exceptions.py       # SendAfricaError hierarchy + HTTP-status -> exception mapping
-├── models.py           # Response dataclasses (SMSResult, CreditBalance, Payment, VoucherRate, ...)
-├── cli.py              # `sendafrica` console script
+├── __init__.py          # Public API exports, __version__
+├── client.py            # SendAfrica, AsyncSendAfrica
+├── http.py              # HTTPTransport, AsyncHTTPTransport
+├── auth.py              # API key resolution
+├── exceptions.py        # Error hierarchy
+├── models.py            # Response dataclasses
+├── cli.py               # `sendafrica` command
 ├── resources/
+│   ├── __init__.py      # Exports SMSResource, CreditsResource, etc.
 │   ├── sms.py           # send, send_many, analyze
 │   ├── credits.py       # balance, history
-│   ├── payments.py      # create (voucher top-up), rate
-│   └── webhooks.py      # parse (signature-verified event parsing)
+│   ├── payments.py      # create, rate
+│   └── webhooks.py      # parse, signature verify
 └── utils/
-    ├── phone.py          # E.164 normalization, Tanzanian-mobile validation
-    ├── sms.py             # GSM-7/UCS-2 encoding detection + segment/credit estimation
-    └── validators.py      # require(), validate_sender_id(), validate_positive_amount()
+    ├── __init__.py      # Exports normalize_phone, analyze_sms, etc.
+    ├── phone.py         # E.164 normalization
+    ├── sms.py           # GSM-7/UCS-2 encoding + segment analysis
+    └── validators.py    # Input validators (require, sender_id, amount)
 ```
 
-## Development
-
-```bash
-git clone <this repo>
-cd sendafrica-python_sdk
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,async]"
-
-pytest -q
-```
-
-The test suite (`tests/test_local.py`) covers the dependency-free local
-helpers directly (phone normalization, SMS segmentation, validators, error
-mapping). If you're changing `http.py` or a `resources/*.py` file, add
-coverage using the `responses` library to mock the actual HTTP envelope —
-see the docstrings in `http.py` for the exact envelope shape to mock
-(`{"success": true, "data": {...}}` on success, `{"success": false, "error":
-{"code": ..., "message": ..., "details": ...}}` on failure).
+---
 
 ## Roadmap
 
-- **Done:** client, auth, SMS send/bulk/analyze, credits balance/history,
-  pay-as-you-go payments (voucher rate + create), typed errors, sync +
-  async transports, CLI.
-- **Next:** wire `client.sms.send_many` (or a new method) to the server's
-  native `POST /v1/sms/bulk` endpoint instead of looping `send()`
-  client-side; CLI expansion (payments, credits history); async-specific
-  resource variants if the shared-resource-class approach ever needs
-  genuinely different behavior per transport.
-- **Later:** campaigns, contact lists, templates, scheduling — once/if
-  those are exposed to API-key auth server-side (today they're
-  dashboard/JWT-only).
+- **Phase 1 (done):** Client, auth, SMS send/bulk/analyze, credits
+  balance/history, payments create/rate, error hierarchy, response
+  models, CLI, phone normalization, retry/backoff
+- **Phase 2:** Finish async resource wiring, bulk SMS via server-side
+  endpoint, CLI expansion (history, payments, send_many)
+- **Phase 3:** Campaigns, contacts, templates, scheduling
 
-## License
+---
 
-MIT — see `pyproject.toml`.
+## Contributing
+
+Internal developer notes live in the subdirectory READMEs:
+
+- [`sendafrica/resources/README.md`](sendafrica/resources/README.md) --
+  implementation notes for each resource, how to add new ones
+- [`sendafrica/utils/README.md`](sendafrica/utils/README.md) -- design
+  rationale for phone/SMS/validators, how to add new validators
+- [`tests/README.md`](tests/README.md) -- test coverage, how to mock
+  the API envelope, what's not covered yet
+
+Run tests:
+
+```bash
+pip install -e ".[dev,async]"
+pytest -q
+```

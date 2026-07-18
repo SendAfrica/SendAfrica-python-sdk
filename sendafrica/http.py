@@ -15,7 +15,7 @@ import requests
 
 from .exceptions import APIConnectionError, RateLimitError, error_for_status
 
-DEFAULT_BASE_URL = "https://api.sendafrica.co/v1"
+DEFAULT_BASE_URL = "https://api.sendafrica.online/v1"
 DEFAULT_TIMEOUT = 10
 DEFAULT_MAX_RETRIES = 3
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
