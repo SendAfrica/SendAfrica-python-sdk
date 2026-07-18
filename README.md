@@ -65,7 +65,7 @@ session — the API key is what your server/script uses afterwards).
 Keys look like:
 
 ```
-SA-edd7c96aa39baae870c87be14eb6310190a8cf0d52a34ad9cecece90a966d73c
+SA-xxxxx
 ```
 
 `SA-` + 64 hex characters. (Keys issued before this format shipped are bare
@@ -75,8 +75,8 @@ SHA-256 hash of whatever string you send, it doesn't parse the format.)
 The key is sent as either header — the SDK uses `Authorization: Bearer`:
 
 ```
-Authorization: Bearer SA-edd7c96a...
-X-API-Key: SA-edd7c96a...        # equivalent, API accepts either
+Authorization: Bearer SA-xxxxxxxx...
+X-API-Key: SA-xxxxxxxx...        # equivalent, API accepts either
 ```
 
 **The raw key is shown exactly once**, at creation time. If you lose it,
