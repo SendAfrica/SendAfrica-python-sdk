@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sendafrica"
+version = "1.0.0"
+description = "Official Python SDK for the SendAfrica SMS Infrastructure-as-a-Service API"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "CamelTech" }]
+keywords = ["sms", "sendafrica", "africa", "tanzania", "sdk"]
+dependencies = [
+    "requests>=2.28",
+]
+
+[project.optional-dependencies]
+async = ["httpx>=0.24"]
+dev = ["pytest>=7.0", "pytest-cov", "responses"]
+
+[project.scripts]
+sendafrica = "sendafrica.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sendafrica*"]
