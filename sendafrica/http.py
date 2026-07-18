@@ -21,6 +21,17 @@ DEFAULT_MAX_RETRIES = 3
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 
+def _error_message(payload: Any, status_code: int) -> str:
+    """Extract a human-readable message from the {success, error: {code,
+    message, details}} envelope every SendAfrica error response uses."""
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict) and error.get("message"):
+        return error["message"]
+    if isinstance(payload, dict) and isinstance(payload.get("message"), str):
+        return payload["message"]
+    return f"HTTP {status_code}"
+
+
 class HTTPTransport:
     """Synchronous HTTP transport built on `requests`."""
 
@@ -111,9 +122,12 @@ class HTTPTransport:
             payload = {"message": response.text}
 
         if response.ok:
-            return payload
+            # Every SendAfrica response is wrapped in the standard envelope
+            # {success, data, error, meta, request_id, timestamp} — unwrap it
+            # here once so resource classes work with the actual payload.
+            return payload.get("data") if isinstance(payload, dict) else payload
 
-        message = payload.get("message") or payload.get("error") or f"HTTP {response.status_code}"
+        message = _error_message(payload, response.status_code)
         error_cls = error_for_status(response.status_code)
         if error_cls is RateLimitError:
             retry_after = response.headers.get("Retry-After")
@@ -231,9 +245,9 @@ class AsyncHTTPTransport:
             payload = {"message": response.text}
 
         if response.is_success:
-            return payload
+            return payload.get("data") if isinstance(payload, dict) else payload
 
-        message = payload.get("message") or payload.get("error") or f"HTTP {response.status_code}"
+        message = _error_message(payload, response.status_code)
         error_cls = error_for_status(response.status_code)
         if error_cls is RateLimitError:
             retry_after = response.headers.get("Retry-After")

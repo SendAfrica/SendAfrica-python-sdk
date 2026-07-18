@@ -23,6 +23,7 @@ class SMSResult:
     message_id: str
     status: str
     credits_used: int = 0
+    cost: Optional[str] = None
     to: Optional[str] = None
 
     @classmethod
@@ -60,6 +61,7 @@ class CreditTransaction:
     type: str
     amount: int
     balance_after: int
+    description: Optional[str] = None
     created_at: Optional[str] = None
 
     @classmethod
@@ -68,30 +70,48 @@ class CreditTransaction:
 
 
 @dataclass
-class Package:
-    id: str
-    name: str
-    credits: int
-    price: float
-    currency: str = "TZS"
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Package":
-        return _from_dict(cls, data)
-
-
-@dataclass
 class Payment:
+    """A pay-as-you-go credit top-up order. Credits are computed server-side
+    from `amount` at the current voucher rate — see `client.payments.rate()`."""
+
     id: str
     status: str
-    package_id: Optional[str] = None
-    amount: Optional[float] = None
+    amount: Optional[int] = None
+    credit_amount: Optional[int] = None
     currency: str = "TZS"
     provider: Optional[str] = None
+    source: Optional[str] = None
+    created_at: Optional[str] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Payment":
         return _from_dict(cls, data)
+
+
+@dataclass
+class RateTier:
+    """One bracket of the tiered TZS-per-credit voucher pricing schedule.
+    `max_amount_tzs == 0` marks the top, unbounded tier."""
+
+    max_amount_tzs: int
+    rate_tzs_per_credit: int
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "RateTier":
+        return _from_dict(cls, data)
+
+
+@dataclass
+class VoucherRate:
+    min_amount_tzs: int
+    tiers: List[RateTier] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "VoucherRate":
+        return cls(
+            min_amount_tzs=data.get("min_amount_tzs", 0),
+            tiers=[RateTier.from_dict(t) for t in data.get("tiers", [])],
+        )
 
 
 @dataclass

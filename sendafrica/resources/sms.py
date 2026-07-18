@@ -30,7 +30,7 @@ class SMSResource:
         }
         sender = validate_sender_id(sender)
         if sender:
-            payload["sender"] = sender
+            payload["from"] = sender
 
         data = self._transport.request("POST", "/sms", json_body=payload)
         return SMSResult.from_dict(data)

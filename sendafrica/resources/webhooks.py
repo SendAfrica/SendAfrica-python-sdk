@@ -1,8 +1,14 @@
 """Webhooks resource: client.webhooks.*
 
-Signature verification uses HMAC-SHA256 over the raw body, matching the
-common pattern used by Stripe/most SMS aggregators. Adjust header name /
-scheme once SendAfrica's actual webhook spec is finalized.
+NOTE — speculative: as of this writing the SendAfrica API has no mechanism
+that forwards signed events (e.g. delivery-status changes) to a customer's
+own endpoint. The only webhooks in the API today are inbound to SendAfrica
+itself (Africa's Talking delivery callbacks, the Snippe payment webhook) —
+neither is verified with this scheme. This resource is provided ahead of
+that backend feature shipping; signature verification uses HMAC-SHA256 over
+the raw body, matching the common pattern used by Stripe/most SMS
+aggregators. Adjust header name/scheme once SendAfrica's outbound webhook
+spec is finalized and implemented server-side.
 """
 
 from __future__ import annotations

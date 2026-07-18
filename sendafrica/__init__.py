@@ -2,7 +2,7 @@
 
     from sendafrica import SendAfrica
 
-    client = SendAfrica(api_key="sk_live_xxxxx")
+    client = SendAfrica(api_key="SA-xxxxx")
     result = client.sms.send(to="0712345678", message="Welcome to SendAfrica")
 """
 
@@ -23,9 +23,10 @@ from .models import (
     BulkSMSResult,
     CreditBalance,
     CreditTransaction,
-    Package,
     Payment,
+    RateTier,
     SMSResult,
+    VoucherRate,
     WebhookEvent,
 )
 
@@ -51,7 +52,8 @@ __all__ = [
     "BulkSMSResult",
     "CreditBalance",
     "CreditTransaction",
-    "Package",
     "Payment",
+    "RateTier",
+    "VoucherRate",
     "WebhookEvent",
 ]

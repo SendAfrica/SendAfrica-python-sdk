@@ -6,14 +6,14 @@ from typing import Optional
 
 from .auth import resolve_api_key
 from .http import DEFAULT_BASE_URL, DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT, AsyncHTTPTransport, HTTPTransport
-from .resources import CreditsResource, PackagesResource, PaymentsResource, SMSResource, WebhooksResource
+from .resources import CreditsResource, PaymentsResource, SMSResource, WebhooksResource
 
 
 class SendAfrica:
     """Synchronous SendAfrica client.
 
     Example:
-        client = SendAfrica(api_key="sk_live_xxxxx")
+        client = SendAfrica(api_key="SA-xxxxx")
         result = client.sms.send(to="0712345678", message="Welcome to SendAfrica")
     """
 
@@ -40,7 +40,6 @@ class SendAfrica:
 
         self.sms = SMSResource(self._transport)
         self.credits = CreditsResource(self._transport)
-        self.packages = PackagesResource(self._transport)
         self.payments = PaymentsResource(self._transport)
         self.webhooks = WebhooksResource(self._transport, webhook_secret=webhook_secret)
 
@@ -52,7 +51,7 @@ class AsyncSendAfrica:
     """Async SendAfrica client, same resource API as SendAfrica but awaitable.
 
     Example (FastAPI):
-        client = AsyncSendAfrica(api_key="sk_live_xxxxx")
+        client = AsyncSendAfrica(api_key="SA-xxxxx")
         result = await client.sms.send(to="0712345678", message="Hello")
     """
 
@@ -85,7 +84,6 @@ class AsyncSendAfrica:
         # wrappers are added in Phase 2 (see project notes).
         self.sms = SMSResource(self._transport)
         self.credits = CreditsResource(self._transport)
-        self.packages = PackagesResource(self._transport)
         self.payments = PaymentsResource(self._transport)
         self.webhooks = WebhooksResource(self._transport, webhook_secret=webhook_secret)
 

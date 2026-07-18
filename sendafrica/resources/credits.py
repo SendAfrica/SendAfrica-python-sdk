@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List
 
 from ..models import CreditBalance, CreditTransaction
 
@@ -18,12 +18,12 @@ class CreditsResource:
     def history(
         self,
         *,
-        limit: int = 50,
-        starting_after: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 25,
     ) -> List[CreditTransaction]:
-        params = {"limit": limit}
-        if starting_after:
-            params["starting_after"] = starting_after
+        """List credit transactions. The API paginates with page/per_page
+        (max per_page is 200), not cursor-based pagination."""
+        params = {"page": page, "per_page": per_page}
         data = self._transport.request("GET", "/credits/history", params=params)
-        items = data.get("data", data) if isinstance(data, dict) else data
+        items = data.get("items", []) if isinstance(data, dict) else data
         return [CreditTransaction.from_dict(item) for item in items]
