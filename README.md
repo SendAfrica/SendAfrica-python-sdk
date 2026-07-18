@@ -60,7 +60,7 @@ pip install -e ".[dev,async]"
 ```python
 from sendafrica import SendAfrica
 
-client = SendAfrica(api_key="sk_live_xxxxx")
+client = SendAfrica(api_key="SA-xxxxx")
 
 result = client.sms.send(to="0712345678", message="Welcome to SendAfrica")
 print(result.message_id, result.status, result.credits_used)
@@ -70,7 +70,7 @@ The API key can also be set via the `SENDAFRICA_API_KEY` environment
 variable, in which case `SendAfrica()` needs no arguments:
 
 ```bash
-export SENDAFRICA_API_KEY="sk_live_xxxxx"
+export SENDAFRICA_API_KEY="SA-xxxxx"
 ```
 
 ---
@@ -79,7 +79,7 @@ export SENDAFRICA_API_KEY="sk_live_xxxxx"
 
 The SDK resolves your API key in this order:
 
-1. Explicit argument: `SendAfrica(api_key="sk_live_xxxxx")`
+1. Explicit argument: `SendAfrica(api_key="SA-xxxxx")`
 2. Environment variable: `SENDAFRICA_API_KEY`
 3. If neither is set, `AuthenticationError` is raised
 
@@ -93,7 +93,7 @@ attaches a `User-Agent: sendafrica-python/1.0` header and a unique
 
 ```python
 client = SendAfrica(
-    api_key="sk_live_xxxxx",   # or set SENDAFRICA_API_KEY env var
+    api_key="SA-xxxxx",   # or set SENDAFRICA_API_KEY env var
     base_url="https://api.sendafrica.online/v1",  # default
     timeout=10,                # seconds per request, default 10
     max_retries=3,             # retries on 429/5xx/connection errors
@@ -501,7 +501,7 @@ The SDK installs a `sendafrica` command for quick operations:
 
 ```bash
 # Set your API key
-export SENDAFRICA_API_KEY="sk_live_xxxxx"
+export SENDAFRICA_API_KEY="SA-xxxxx"
 
 # Check your credit balance
 sendafrica balance
@@ -526,7 +526,7 @@ import asyncio
 from sendafrica import AsyncSendAfrica
 
 async def main():
-    client = AsyncSendAfrica(api_key="sk_live_xxxxx")
+    client = AsyncSendAfrica(api_key="SA-xxxxx")
     try:
         result = await client.sms.send(to="0712345678", message="Hello async!")
         print(result.message_id)
@@ -631,7 +631,7 @@ except RateLimitError:
 Verify your API key works without writing any code:
 
 ```bash
-export SENDAFRICA_API_KEY="sk_live_xxxxx"
+export SENDAFRICA_API_KEY="SA-xxxxx"
 sendafrica balance
 ```
 
