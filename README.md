@@ -18,6 +18,14 @@ simple for a first integration, enough control for production use.
   with `Retry-After` header respect. No retry loops in your code.
 - **Phone number normalization** -- pass `0712345678`, `+255 712 345 678`, or
   `255712345678` and it all works. The SDK handles the conversion.
+- **Server-side bulk send** -- `client.sms.bulk()` sends to up to 100
+  recipients in a single API call with per-recipient failure handling.
+- **SMS message logs** -- `client.sms.logs()` lists sent messages with
+  status filtering and pagination.
+- **International rate card** -- `client.rates.list()` and `client.rates.get()`
+  show per-country SMS pricing (public, no auth required).
+- **Sender ID management** -- `client.sender_ids.*` for registering,
+  listing, and checking requirements for custom sender IDs.
 - **SMS cost estimation** -- `client.sms.analyze()` tells you encoding
   (GSM-7 vs UCS-2), segment count, and credit cost with zero network calls.
 - **Stripe-like error hierarchy** -- every error inherits from
@@ -83,9 +91,10 @@ The SDK resolves your API key in this order:
 2. Environment variable: `SENDAFRICA_API_KEY`
 3. If neither is set, `AuthenticationError` is raised
 
-Every request includes an `Authorization: Bearer <key>` header. The SDK also
-attaches a `User-Agent: sendafrica-python/1.0` header and a unique
-`X-Request-Id` UUID per request for tracing.
+Every request includes an `X-API-Key` header (with `Authorization: Bearer`
+sent as a fallback for backward compatibility with keys issued before the
+`SA-` prefix era). The SDK also attaches a `User-Agent: sendafrica-python/1.1`
+header and a unique `X-Request-Id` UUID per request for tracing.
 
 ---
 
@@ -119,10 +128,12 @@ client = SendAfrica(
 
 | Resource | Methods |
 |---|---|
-| `client.sms` | `send`, `send_many`, `analyze` |
+| `client.sms` | `send`, `send_many`, `bulk`, `logs`, `analyze` |
 | `client.credits` | `balance`, `history` |
 | `client.payments` | `create`, `rate` |
 | `client.webhooks` | `parse` |
+| `client.rates` | `list`, `get` |
+| `client.sender_ids` | `requirements`, `usable`, `list`, `create`, `get` |
 
 ### SMS
 
@@ -231,6 +242,79 @@ Segmentation rules:
 
 > **Note:** `credits` is an estimate for UI display. The authoritative
 > number is `credits_used` on the `SMSResult` from `client.sms.send()`.
+> The server normalizes smart punctuation and performs the authoritative
+> part/credit calculation; the SDK's `analyze()` mirrors this as closely as
+> possible client-side.
+
+#### `client.sms.bulk(to, message, *, sender=None)`
+
+Send a single message to many recipients in one API call (server-side bulk).
+Unlike `send_many` (which makes one request per recipient), `bulk` is a single
+round trip — faster but capped at 100 recipients per call.
+
+```python
+result = client.sms.bulk(
+    to=["0711111111", "0722222222", "0733333333"],
+    message="Group message!",
+    sender="MyBrand",
+)
+
+print(result.total)    # 3
+print(result.sent)     # 2
+print(result.failed)   # 1
+
+for recipient in result.results:
+    if recipient.error:
+        print(f"Failed: {recipient.to} — {recipient.error}")
+    else:
+        print(f"Sent: {recipient.to} — {recipient.message_id}")
+```
+
+Each item in `to` is a phone number in any format (normalized locally to E.164).
+
+**Returns:** `BulkSendResult` dataclass
+
+| Field | Type | Description |
+|---|---|---|
+| `total` | `int` | Total recipients |
+| `sent` | `int` | Successfully sent |
+| `failed` | `int` | Failed (refunded individually) |
+| `results` | `List[BulkSMSRecipient]` | Per-recipient outcomes |
+
+**Raises:** `ValidationError` if `to` is empty or exceeds 100 recipients
+
+#### `client.sms.logs(*, page=1, per_page=25, status=None, search=None, date_from=None)`
+
+List sent-message log entries for the authenticated account.
+
+```python
+logs = client.sms.logs(status="delivered", per_page=50)
+
+for log in logs.items:
+    print(log.id, log.to_phone, log.status, log.credits_used)
+
+print(f"Page {logs.page}/{logs.total_pages} of {logs.total} entries")
+```
+
+**Parameters:**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `page` | `1` | Page number (1-indexed) |
+| `per_page` | `25` | Items per page (max 200) |
+| `status` | `None` | Filter by `pending`, `sent`, `delivered`, `failed` |
+| `search` | `None` | Substring search |
+| `date_from` | `None` | ISO 8601 UTC datetime string |
+
+**Returns:** `MessageLogListResponse` dataclass
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `List[MessageLog]` | Log entries for this page |
+| `total` | `int` | Total matching entries |
+| `page` | `int` | Current page |
+| `per_page` | `int` | Page size |
+| `total_pages` | `int` | Total pages available |
 
 ### Credits
 
@@ -356,6 +440,143 @@ amount_tzs = 30000
 if amount_tzs < rate.min_amount_tzs:
     print(f"Minimum is {rate.min_amount_tzs} TZS")
 ```
+
+### Rates
+
+Public rate card — no authentication required. Shows the per-SMS price (`rate_tzs`)
+for each supported destination country, plus an optional reference snapshot of
+Africa's Talking's provider pricing.
+
+#### `client.rates.list()`
+
+```python
+rates = client.rates.list()
+
+for r in rates:
+    print(f"{r.name} ({r.iso2}): {r.rate_tzs} TZS per part")
+    if r.provider_bulk_sms:
+        print(f"  Provider ref: {r.provider_bulk_sms.provider}")
+```
+
+**Returns:** `List[RateInfo]`
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | Country name |
+| `iso2` | `str` | ISO 3166-1 alpha-2 code |
+| `dial_code` | `str` | E.164 dial code (e.g. `+255`) |
+| `rate_tzs` | `float` | SendAfrica customer price per SMS part (TZS) |
+| `provider_bulk_sms` | `ProviderBulkSMSRate \| None` | Provider reference pricing (additive) |
+
+#### `client.rates.get(country)`
+
+Fetch the rate for a single country by ISO2 code or name.
+
+```python
+rate = client.rates.get("NG")
+print(rate.name, rate.rate_tzs)
+```
+
+**Raises:** `NotFoundError` if the country is not supported.
+
+### Sender IDs
+
+Sender ID registration and management via a master SwalaSMS integration.
+Registration is free — no credits are charged.
+
+#### `client.sender_ids.requirements()`
+
+Fetch registration requirements: eligibility, supported countries, required
+document types, naming rules, and allowed purposes.
+
+```python
+reqs = client.sender_ids.requirements()
+
+if reqs.eligibility.can_request:
+    print(f"Eligible with {reqs.eligibility.purchased_units} units")
+for rule in reqs.sender_id_rules.reserved_names:
+    print(f"Reserved: {rule}")
+```
+
+**Returns:** `SenderIDRequirements` dataclass
+
+| Field | Type | Description |
+|---|---|---|
+| `eligibility` | `SenderIDEligibility \| None` | Whether the account can request a sender ID |
+| `countries` | `List[SenderIDCountry]` | Supported countries |
+| `documents` | `List[SenderIDDocumentRequirement]` | Required document types |
+| `purposes` | `List[str]` | Allowed purpose values |
+| `sender_id_rules` | `SenderIDRules \| None` | Naming rules (length, pattern, reserved names) |
+| `sample_message_rules` | `Dict \| None` | Sample message constraints |
+
+#### `client.sender_ids.usable(*, provider=None)`
+
+List all sender IDs available for sending (system defaults + approved custom IDs).
+
+```python
+usable = client.sender_ids.usable()
+for sid in usable:
+    marker = " (default)" if sid.is_default else ""
+    print(f"{sid.name}{marker} — {sid.description}")
+```
+
+**Returns:** `List[UsableSenderID]`
+
+#### `client.sender_ids.list()`
+
+List sender IDs registered by the authenticated account.
+
+```python
+sids = client.sender_ids.list()
+for sid in sids:
+    print(f"{sid.name}: {sid.status} (usable={sid.is_usable})")
+    if sid.rejection_reason:
+        print(f"  Rejected: {sid.rejection_reason}")
+```
+
+**Returns:** `List[SenderID]`
+
+#### `client.sender_ids.create(*, name, country, purpose, sample_message, documents=None)`
+
+Submit a new Sender ID registration request. Status starts as `pending`
+until an admin reviews and submits to Swala, then sync worker reconciles the
+final status.
+
+```python
+sid = client.sender_ids.create(
+    name="MYBRAND",
+    country="TZ",
+    purpose="Transactional",
+    sample_message="Your verification code is 123456.",
+    documents=[
+        {
+            "requirement_uid": "req-doc-1",
+            "filename": "license.pdf",
+            "content_base64": base64_data,
+        }
+    ],
+)
+print(sid.id, sid.status)  # pending
+```
+
+**Returns:** `SenderID`
+
+**Raises:** `ValidationError` for reserved names or invalid purposes;
+`ConflictError` if the name is already registered.
+
+#### `client.sender_ids.get(sender_id)`
+
+Fetch a single registered Sender ID by ID.
+
+```python
+sid = client.sender_ids.get("550e8400-e29b-41d4-a716-446655440000")
+print(sid.status, sid.is_usable)
+```
+
+**Returns:** `SenderID`
+
+> **Note:** Admin-only endpoints (`/v1/admin/sender-ids/*`) are intentionally
+> not exposed in this SDK. This SDK is for developers only.
 
 ### Webhooks
 
@@ -513,6 +734,16 @@ sendafrica sms send --to 0712345678 --message "Hello from SendAfrica"
 
 # Send with a sender ID
 sendafrica sms send --to 0712345678 --message "OTP: 4829" --sender MyBrand
+
+# List SMS message logs
+sendafrica sms logs --status delivered --page 1
+
+# View international rate card
+sendafrica rates
+
+# List registered sender IDs
+sendafrica sender-ids list
+sendafrica sender-ids requirements
 ```
 
 ---
@@ -672,10 +903,12 @@ sendafrica/
 ├── models.py            # Response dataclasses
 ├── cli.py               # `sendafrica` command
 ├── resources/
-│   ├── __init__.py      # Exports SMSResource, CreditsResource, etc.
-│   ├── sms.py           # send, send_many, analyze
+│   ├── __init__.py      # Exports all resource classes
+│   ├── sms.py           # send, send_many, bulk, logs, analyze
 │   ├── credits.py       # balance, history
 │   ├── payments.py      # create, rate
+│   ├── rates.py         # list, get (public rate card)
+│   ├── senderids.py     # requirements, usable, list, create, get
 │   └── webhooks.py      # parse, signature verify
 └── utils/
     ├── __init__.py      # Exports normalize_phone, analyze_sms, etc.
@@ -688,11 +921,11 @@ sendafrica/
 
 ## Roadmap
 
-- **Phase 1 (done):** Client, auth, SMS send/bulk/analyze, credits
-  balance/history, payments create/rate, error hierarchy, response
-  models, CLI, phone normalization, retry/backoff
-- **Phase 2:** Finish async resource wiring, bulk SMS via server-side
-  endpoint, CLI expansion (history, payments, send_many)
+- **Phase 1 (done):** Client, auth with `X-API-Key` header, SMS send/bulk/logs,
+  credit balance/history, payments create/rate, error hierarchy, response
+  models, CLI, phone normalization, retry/backoff, public rate card, sender
+  ID management
+- **Phase 2:** Finish async resource wiring, CLI expansion (payments, send_many)
 - **Phase 3:** Campaigns, contacts, templates, scheduling
 
 ---

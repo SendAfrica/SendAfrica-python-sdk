@@ -1,4 +1,9 @@
-"""API key resolution: explicit arg > SENDAFRICA_API_KEY env var."""
+"""API key resolution: explicit arg > SENDAFRICA_API_KEY env var.
+
+The SDK sends the resolved key via the ``X-API-Key`` header on every request,
+with ``Authorization: Bearer`` included as a backward-compatible fallback
+for keys issued before the ``SA-`` prefix era.
+"""
 
 from __future__ import annotations
 

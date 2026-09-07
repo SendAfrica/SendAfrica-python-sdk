@@ -24,11 +24,47 @@ docs.
 - `send_many()` is a client-side loop over `send()`, not a call to the
   server's native `POST /v1/sms/bulk`. It exists to give per-message
   success/failure without aborting the whole batch, with a client-side
-  `rate_limit_per_sec` throttle. Switching this to call `/sms/bulk`
-  directly is on the roadmap (see root README) — it would trade
-  per-message error granularity for a single round trip.
+  `rate_limit_per_sec` throttle. For server-side bulk (single round trip,
+  max 100 recipients), use `bulk()` instead.
+- `bulk()` calls `POST /v1/sms/bulk` directly. The API caps recipients at
+  100 (`MaxBulkRecipients` in `apps/sms/models.go`). Validated locally
+  before the network call. Returns `BulkSendResult` with per-recipient
+  outcomes.
+- `logs()` calls `GET /v1/sms/logs` with `page`/`per_page`/`status`/`search`/
+  `date_from` query params. The response is paginated with `items`/`total`/
+  `page`/`per_page`/`total_pages`.
 - `analyze()` is pure local computation (`utils/sms.py`) — no transport
-  involved at all.
+  involved at all. It estimates GSM-7 septet counts (with 2-septet extended
+  chars and smart-punctuation normalization) or UCS-2 UTF-16 code units.
+
+## `rates.py` — `RatesResource`
+
+- Wraps the public rate card endpoints `GET /v1/rates` and
+  `GET /v1/rates/{country}`. No authentication is required, but the transport
+  attaches credentials anyway — the API safely ignores them for public routes.
+- `list()` returns `List[RateInfo]`. `get(country)` accepts an ISO2 code or
+  country name (case-insensitive).
+- The `provider_bulk_sms` field on `RateInfo` is additive reference data
+  from Africa's Talking's public pricing — it does not replace the customer
+  `rate_tzs` price.
+
+## `senderids.py` — `SenderIDsResource`
+
+- Wraps the developer-facing Sender ID endpoints under `/v1/sender-ids`:
+  `GET /requirements`, `GET /usable`, `GET /` (list), `POST /` (create),
+  `GET /{id}`.
+- **Admin endpoints are intentionally NOT wrapped.** All routes under
+  `/v1/admin/sender-ids/*` require `AdminJWTAuth` and are excluded from this
+  developer SDK. See `apps/senderid/routes.go` `RegisterAdminRoutes` to
+  confirm which are admin-only.
+- `requirements()` proxies Swala eligibility and document rules, cached
+  server-side for 1 hour. The response shape is proxied verbatim.
+- `create()` requires `name`, `country`, `purpose`, `sample_message`, and
+  optionally `documents` (list of dicts with `requirement_uid`, `filename`,
+  `content_base64`). Registration is free — no credits are charged.
+- `documents` items are passed through as-is to the API. The SDK does not
+  do base64 encoding — callers must encode file contents themselves to keep
+  the resource layer transport-independent.
 
 ## `credits.py` — `CreditsResource`
 

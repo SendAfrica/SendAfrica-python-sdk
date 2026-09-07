@@ -6,7 +6,7 @@ from typing import Optional
 
 from .auth import resolve_api_key
 from .http import DEFAULT_BASE_URL, DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT, AsyncHTTPTransport, HTTPTransport
-from .resources import CreditsResource, PaymentsResource, SMSResource, WebhooksResource
+from .resources import CreditsResource, PaymentsResource, RatesResource, SMSResource, SenderIDsResource, WebhooksResource
 
 
 class SendAfrica:
@@ -42,6 +42,8 @@ class SendAfrica:
         self.credits = CreditsResource(self._transport)
         self.payments = PaymentsResource(self._transport)
         self.webhooks = WebhooksResource(self._transport, webhook_secret=webhook_secret)
+        self.rates = RatesResource(self._transport)
+        self.sender_ids = SenderIDsResource(self._transport)
 
     def __repr__(self) -> str:
         return f"<SendAfrica environment={self.environment!r}>"
@@ -86,6 +88,8 @@ class AsyncSendAfrica:
         self.credits = CreditsResource(self._transport)
         self.payments = PaymentsResource(self._transport)
         self.webhooks = WebhooksResource(self._transport, webhook_secret=webhook_secret)
+        self.rates = RatesResource(self._transport)
+        self.sender_ids = SenderIDsResource(self._transport)
 
     async def aclose(self) -> None:
         await self._transport.aclose()

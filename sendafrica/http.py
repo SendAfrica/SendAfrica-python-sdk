@@ -55,8 +55,9 @@ class HTTPTransport:
     def _headers(self) -> Dict[str, str]:
         return {
             "Authorization": f"Bearer {self.api_key}",
+            "X-API-Key": self.api_key,
             "Content-Type": "application/json",
-            "User-Agent": "sendafrica-python/1.0",
+            "User-Agent": "sendafrica-python/1.1",
             "X-Request-Id": str(uuid.uuid4()),
         }
 
@@ -178,8 +179,9 @@ class AsyncHTTPTransport:
     def _headers(self) -> Dict[str, str]:
         return {
             "Authorization": f"Bearer {self.api_key}",
+            "X-API-Key": self.api_key,
             "Content-Type": "application/json",
-            "User-Agent": "sendafrica-python/1.0",
+            "User-Agent": "sendafrica-python/1.1",
             "X-Request-Id": str(uuid.uuid4()),
         }
 

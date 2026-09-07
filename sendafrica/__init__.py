@@ -20,17 +20,32 @@ from .exceptions import (
     WebhookSignatureError,
 )
 from .models import (
+    BulkSMSRecipient,
+    BulkSendResult,
     BulkSMSResult,
     CreditBalance,
     CreditTransaction,
+    MessageLog,
+    MessageLogListResponse,
     Payment,
+    ProviderBulkSMSRate,
+    ProviderOperatorRate,
+    RateInfo,
     RateTier,
     SMSResult,
+    SenderID,
+    SenderIDDocument,
+    SenderIDDocumentRequirement,
+    SenderIDEligibility,
+    SenderIDRules,
+    SenderIDRequirements,
+    UsableSenderID,
     VoucherRate,
     WebhookEvent,
 )
+from .utils.sms import SMSAnalysis
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 __all__ = [
     "SendAfrica",
@@ -50,10 +65,25 @@ __all__ = [
     # models
     "SMSResult",
     "BulkSMSResult",
+    "SMSAnalysis",
     "CreditBalance",
     "CreditTransaction",
     "Payment",
     "RateTier",
     "VoucherRate",
     "WebhookEvent",
+    "SenderID",
+    "SenderIDDocument",
+    "SenderIDDocumentRequirement",
+    "SenderIDEligibility",
+    "SenderIDRules",
+    "SenderIDRequirements",
+    "UsableSenderID",
+    "RateInfo",
+    "ProviderBulkSMSRate",
+    "ProviderOperatorRate",
+    "MessageLog",
+    "MessageLogListResponse",
+    "BulkSMSRecipient",
+    "BulkSendResult",
 ]
