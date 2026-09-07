@@ -503,3 +503,105 @@ def test_429_rate_limit_error():
         assert False, "Should have raised"
     except RateLimitError as e:
         assert e.retry_after == 2.0
+
+
+# ── Full flow: send test SMS to 0692069230 ──────────────────────────────
+
+
+TEST_RECIPIENT = "0692069230"
+
+TEST_MESSAGE = (
+    "[SendAfrica SDK Test] Testing Python SDK v1.1.0\n\n"
+    "Hello! This is an automated test message sent via the SendAfrica "
+    "Python SDK to verify functionality.\n\n"
+    "Disclaimer: This message is for testing the Python SDK update only. "
+    "No action is required. Reply STOP to opt out."
+)
+
+
+@responses.activate
+def test_full_flow_send_sms_to_test_recipient():
+    """Full integration test: balance check → SMS analyze → send → verify logs.
+
+    Mocks the SendAfrica API with the real envelope shape. Exercises the
+    complete SDK workflow end-to-end (minus real network calls).
+    """
+    # ── Mock: balance check ────────────────────────────────────────────────
+    responses.add(
+        responses.GET,
+        f"{BASE_URL}/credits/balance",
+        json=_envelope({"account_id": "acc-test-001", "balance": 500}),
+        status=200,
+    )
+
+    # ── Mock: SMS send ─────────────────────────────────────────────────────
+    responses.add(
+        responses.POST,
+        f"{BASE_URL}/sms",
+        json=_envelope({
+            "message_id": "SA-test-msg-001",
+            "status": "Success",
+            "credits_used": 1,
+        }),
+        status=200,
+    )
+
+    # ── Mock: logs lookup ──────────────────────────────────────────────────
+    responses.add(
+        responses.GET,
+        f"{BASE_URL}/sms/logs",
+        json=_envelope({
+            "items": [
+                {
+                    "id": "550e8400-0000-0000-0000-000000000001",
+                    "account_id": "acc-test-001",
+                    "to_phone": "+255692069230",
+                    "from_id": None,
+                    "message": TEST_MESSAGE[:40] + "...",
+                    "status": "sent",
+                    "sms_parts": 2,
+                    "credits_used": 1,
+                    "credits_reserved": 0,
+                    "is_international": False,
+                    "created_at": "2026-09-07T18:50:00Z",
+                    "updated_at": "2026-09-07T18:50:00Z",
+                    "sent_at": "2026-09-07T18:50:00Z",
+                    "delivered_at": None,
+                    "platform": "api",
+                },
+            ],
+            "total": 1,
+            "page": 1,
+            "per_page": 5,
+            "total_pages": 1,
+        }),
+        status=200,
+    )
+
+    # Step 1: Verify auth — check balance
+    client = SendAfrica(api_key="SA-test-key")
+    balance = client.credits.balance()
+    assert balance.balance >= 1, "Insufficient test credits"
+
+    # Step 2: Preview cost (local analysis, no network)
+    analysis = client.sms.analyze(TEST_MESSAGE)
+    assert analysis.credits >= 1
+
+    # Step 3: Send the test SMS
+    result = client.sms.send(to=TEST_RECIPIENT, message=TEST_MESSAGE)
+    assert result.message_id == "SA-test-msg-001"
+    assert result.status == "Success"
+    assert result.credits_used == 1
+
+    # Step 4: Verify in logs
+    logs = client.sms.logs(per_page=5)
+    assert logs.total == 1
+    log_entry = logs.items[0]
+    assert log_entry.to_phone == "+255692069230"
+    assert log_entry.status == "sent"
+
+    # Verify X-API-Key header was sent on all requests
+    for call in responses.calls:
+        assert call.request.headers.get("X-API-Key") == "SA-test-key"
+
+    assert len(responses.calls) == 3  # balance + send + logs
