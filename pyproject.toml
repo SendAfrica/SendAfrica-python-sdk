@@ -11,6 +11,7 @@ requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "CamelTech" }]
 keywords = ["sms", "sendafrica", "africa", "tanzania", "sdk"]
+urls = { "Source" = "https://github.com/SendAfrica/Python-SDK" }
 dependencies = [
     "requests>=2.28",
 ]
