@@ -78,6 +78,7 @@ class Payment:
     status: str
     amount: Optional[int] = None
     credit_amount: Optional[int] = None
+    credits: Optional[int] = None
     currency: str = "TZS"
     provider: Optional[str] = None
     source: Optional[str] = None
@@ -104,12 +105,14 @@ class RateTier:
 @dataclass
 class VoucherRate:
     min_amount_tzs: int
+    rate_tzs_per_credit: Optional[int] = None
     tiers: List[RateTier] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "VoucherRate":
         return cls(
             min_amount_tzs=data.get("min_amount_tzs", 0),
+            rate_tzs_per_credit=data.get("rate_tzs_per_credit"),
             tiers=[RateTier.from_dict(t) for t in data.get("tiers", [])],
         )
 
@@ -148,6 +151,7 @@ class SenderID:
     sample_message: str
     status: str
     is_usable: bool
+    is_default: bool = False
     rejection_reason: Optional[str] = None
     last_error: Optional[str] = None
     submitted_at: Optional[str] = None

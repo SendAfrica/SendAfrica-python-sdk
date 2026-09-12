@@ -25,7 +25,7 @@ simple for a first integration, enough control for production use.
 - **International rate card** -- `client.rates.list()` and `client.rates.get()`
   show per-country SMS pricing (public, no auth required).
 - **Sender ID management** -- `client.sender_ids.*` for registering,
-  listing, and checking requirements for custom sender IDs.
+  listing, checking requirements, and selecting a default sender ID.
 - **SMS cost estimation** -- `client.sms.analyze()` tells you encoding
   (GSM-7 vs UCS-2), segment count, and credit cost with zero network calls.
 - **Stripe-like error hierarchy** -- every error inherits from
@@ -130,10 +130,10 @@ client = SendAfrica(
 |---|---|
 | `client.sms` | `send`, `send_many`, `bulk`, `logs`, `analyze` |
 | `client.credits` | `balance`, `history` |
-| `client.payments` | `create`, `rate` |
+| `client.payments` | `create`, `rate`, `send_declared_phone_otp`, `verify_declared_phone_otp` |
 | `client.webhooks` | `parse` |
 | `client.rates` | `list`, `get` |
-| `client.sender_ids` | `requirements`, `usable`, `list`, `create`, `get` |
+| `client.sender_ids` | `requirements`, `usable`, `list`, `create`, `get`, `set_default` |
 
 ### SMS
 
@@ -406,18 +406,36 @@ payment = client.payments.create(
 
 #### `client.payments.rate()`
 
-Fetch the current pricing schedule: minimum top-up amount and the
-tiered TZS-per-credit rate table.
+Fetch the current pricing: minimum top-up amount and the current flat
+TZS-per-credit rate. The SDK still accepts legacy `tiers` responses.
 
 ```python
 rate = client.payments.rate()
 print(f"Minimum top-up: {rate.min_amount_tzs} TZS")
+print(f"Rate: {rate.rate_tzs_per_credit} TZS/credit")
 
 for tier in rate.tiers:
     print(f"  Up to {tier.max_amount_tzs} TZS: {tier.rate_tzs_per_credit} TZS/credit")
 ```
 
-**Returns:** `VoucherRate` dataclass
+**Returns:** `VoucherRate` dataclass. `rate_tzs_per_credit` is the current
+server-approved rate; `tiers` is retained for compatibility with older API
+responses.
+
+#### Declared payer phone OTP
+
+When paying a voucher from a phone different from the account's verified
+number, verify that number before creating the top-up:
+
+```python
+client.payments.send_declared_phone_otp("0712345678")
+client.payments.verify_declared_phone_otp("0712345678", "123456")
+client.payments.create(
+    amount=50000,
+    provider="snippe",
+    phone="0712345678",
+)
+```
 
 | Field | Type | Description |
 |---|---|---|
@@ -574,6 +592,16 @@ print(sid.status, sid.is_usable)
 ```
 
 **Returns:** `SenderID`
+
+#### `client.sender_ids.set_default(sender_id)`
+
+Set an approved account sender ID as the default used by account-scoped
+sending flows:
+
+```python
+sid = client.sender_ids.set_default("550e8400-e29b-41d4-a716-446655440000")
+print(sid.is_default)
+```
 
 > **Note:** Admin-only endpoints (`/v1/admin/sender-ids/*`) are intentionally
 > not exposed in this SDK. This SDK is for developers only.

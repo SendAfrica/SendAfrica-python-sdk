@@ -27,6 +27,7 @@ class PaymentsResource:
         amount: int,
         provider: str = "manual",
         phone: Optional[str] = None,
+        card: Optional[Dict[str, Any]] = None,
     ) -> Payment:
         """Initiate a pay-as-you-go top-up for `amount` (TZS). `phone` is
         required for mobile-money providers (e.g. `snippe`) but optional for
@@ -39,6 +40,8 @@ class PaymentsResource:
         payload: Dict[str, Any] = {"provider": provider, "amount": int(amount)}
         if phone:
             payload["phone"] = normalize_phone(phone)
+        if card:
+            payload["card"] = card
 
         data = self._transport.request("POST", "/vouchers", json_body=payload)
         return Payment.from_dict(data)
@@ -49,3 +52,13 @@ class PaymentsResource:
         calling `create()`."""
         data = self._transport.request("GET", "/vouchers/rate")
         return VoucherRate.from_dict(data)
+
+    def send_declared_phone_otp(self, phone: str) -> Dict[str, Any]:
+        """Send an OTP to a payer phone different from the account phone."""
+        payload = {"phone": normalize_phone(phone)}
+        return self._transport.request("POST", "/vouchers/otp/send", json_body=payload)
+
+    def verify_declared_phone_otp(self, phone: str, otp: str) -> Dict[str, Any]:
+        """Verify a declared payer phone for a temporary top-up window."""
+        payload = {"phone": normalize_phone(phone), "otp": otp}
+        return self._transport.request("POST", "/vouchers/otp/verify", json_body=payload)

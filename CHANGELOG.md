@@ -98,3 +98,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [1.1.0]: https://github.com/SendAfrica/Python-SDK/releases/tag/v1.1.0
 [1.0.1]: https://github.com/SendAfrica/Python-SDK/releases/tag/v1.0.1
+## 1.2.0
+
+- Added sender-ID default selection via `sender_ids.set_default()`.
+- Added declared-payer voucher OTP send/verify methods.
+- Added card billing payload support to voucher top-ups.
+- Added the current flat `rate_tzs_per_credit` voucher-rate field.
+- Updated SDK version metadata to 1.2.0.

@@ -99,3 +99,16 @@ class SenderIDsResource:
         """
         data = self._transport.request("GET", f"/sender-ids/{sender_id}")
         return SenderID.from_dict(data)
+
+    def set_default(self, sender_id: str) -> SenderID:
+        """Set an approved account sender ID as the default.
+
+        Auth: JWT or API Key
+        """
+        data = self._transport.request(
+            "PUT", "/sender-ids/default", json_body={"sender_id": sender_id}
+        )
+        return SenderID.from_dict(data) if isinstance(data, dict) else SenderID(
+            id=sender_id, name="", country="", purpose="", sample_message="",
+            status="", is_usable=False, is_default=True,
+        )
